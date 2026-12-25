@@ -10,6 +10,5 @@ Standalone, full-screen Gecko-powered ChatGPT app for iOS 16 and earlier.
   
 - Download handling, external links and microphone permissions.
 
-Current release: **1.30** — adaptive Appearance header colour and a strip aligned with the button edges.
+Current release: **1.35** — adaptive Appearance header colour and a strip aligned with the button edges.
 
-[Download 1.30](https://github.com/551UK/ChatGPT-App-iOS16/releases/tag/chatgpt-appearance-v130) 
