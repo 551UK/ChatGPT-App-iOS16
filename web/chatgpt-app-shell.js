@@ -84,6 +84,12 @@
     "html body .cg-ios16-left-header-size-stable :is(span, svg) { color: #000000 !important; opacity: 1 !important; }",
     "html body .cg-ios16-left-header-size-stable svg { filter: brightness(0) !important; -webkit-filter: brightness(0) !important; }",
     "html body .cg-ios16-left-header-size-stable svg * { opacity: 1 !important; }",
+    // v1.35: extra outline for New Chat only, matching Sidebar's natural lines.
+    "html body .cg-ios16-bold-ink svg:not([stroke]) { stroke: currentColor !important; stroke-width: var(--cg-ios16-ink-extra, 0) !important; stroke-linejoin: round !important; stroke-linecap: round !important; overflow: visible !important; }",
+    "html body .cg-ios16-bold-ink svg[stroke] { stroke-width: var(--cg-ios16-ink-full, 1.333) !important; overflow: visible !important; }",
+    // Same weight from the very first paint, before any script pass has run.
+    "html body :is(header, [role='banner'], #page-header, #conversation-header-actions) :is(button, a, [role='button']):is([aria-label*='new chat' i], [title*='new chat' i], [aria-label*='compose' i], [data-testid*='new-chat' i]):not(:is(#browser-sidebar-popover, #stage-popover-sidebar, #stage-slideover-sidebar, #sidebar-container, #sidebar-header, nav[aria-label='Chat history'], aside, [role='dialog'], [aria-modal='true'], [data-message-author-role], [data-testid^='conversation-turn'], article) *):not(:is(#browser-sidebar-popover, #stage-popover-sidebar, #stage-slideover-sidebar, #sidebar-container, #sidebar-header, nav[aria-label='Chat history'], aside, [role='dialog'], [aria-modal='true'], [data-message-author-role], [data-testid^='conversation-turn'], article)) svg:not([stroke]) { stroke: currentColor !important; stroke-width: var(--cg-ios16-ink-extra, var(--cg-ios16-new-ink, 0.222)) !important; stroke-linejoin: round !important; stroke-linecap: round !important; overflow: visible !important; }",
+    "html body :is(header, [role='banner'], #page-header, #conversation-header-actions) :is(button, a, [role='button']):is([aria-label*='new chat' i], [title*='new chat' i], [aria-label*='compose' i], [data-testid*='new-chat' i]):not(:is(#browser-sidebar-popover, #stage-popover-sidebar, #stage-slideover-sidebar, #sidebar-container, #sidebar-header, nav[aria-label='Chat history'], aside, [role='dialog'], [aria-modal='true'], [data-message-author-role], [data-testid^='conversation-turn'], article) *):not(:is(#browser-sidebar-popover, #stage-popover-sidebar, #stage-slideover-sidebar, #sidebar-container, #sidebar-header, nav[aria-label='Chat history'], aside, [role='dialog'], [aria-modal='true'], [data-message-author-role], [data-testid^='conversation-turn'], article)) svg[stroke] { stroke-width: var(--cg-ios16-ink-full, var(--cg-ios16-new-ink-full, 1.555)) !important; overflow: visible !important; }",
     // If the header sizing row has already identified a control before the
     // independent v1.16 pair detector catches up, protect it immediately too.
     "html body .cg-ios16-topbar-control[data-cg-icon-role='sidebar'] { color: #000000 !important; opacity: 1 !important; }",
@@ -1159,6 +1165,43 @@
       scheduleChromeRefresh();
   }, true);
 
+  // v1.35: Sidebar's own lines are already bold, so it is never thickened.
+  // New Chat's lines are 1/15 of its size; top up only those to match.
+  const HEADER_LINE_PX = 28 / 15; // Sidebar's natural line, measured on device.
+  function matchHeaderIconWeight() {
+    for (const button of document.querySelectorAll(
+      ".cg-ios16-left-header-size-stable, .cg-ios16-topbar-control[data-cg-icon-role], .cg-ios16-bold-ink"
+    )) {
+      if (button.closest(CHROME_EXCLUSIONS)) continue;
+      const role = iconIdentity(button) || button.getAttribute("data-cg-left-header-icon") ||
+        button.getAttribute("data-cg-icon-role");
+      if (role === "sidebar") {
+        // React can reuse one button for the other icon.
+        button.classList.remove("cg-ios16-bold-ink");
+        button.style.removeProperty("--cg-ios16-ink-extra");
+        button.style.removeProperty("--cg-ios16-ink-full");
+      }
+      if (role !== "new") continue;
+      const svg = button.querySelector("svg");
+      // Layout size times the button's own scale: a moving sidebar or page
+      // animation must never change the measured weight.
+      const scale = parseFloat((getComputedStyle(button).transform.match(/^matrix\(([^,]+)/) || [])[1]) || 1;
+      const width = svg ? (parseFloat(getComputedStyle(svg).width) || 0) * scale : 0;
+      if (width < 10 || width > 90) continue;
+      const units = svg.viewBox?.baseVal?.width || svg.clientWidth || 20;
+      const value = Math.min(units / 24, Math.max(0, (HEADER_LINE_PX - width / 15) * units / width));
+      const extra = value.toFixed(3);
+      // Stroke-drawn icons need the whole line width, not just the top-up.
+      const full = (units / 15 + value).toFixed(3);
+      button.style.setProperty("--cg-ios16-ink-extra", extra);
+      button.style.setProperty("--cg-ios16-ink-full", full);
+      button.classList.add("cg-ios16-bold-ink");
+      // Remembered page-wide, so a replacement New Chat icon starts matched.
+      document.documentElement.style.setProperty("--cg-ios16-new-ink", extra);
+      document.documentElement.style.setProperty("--cg-ios16-new-ink-full", full);
+    }
+  }
+
   function refreshChrome() {
     if (document.hidden) return;
     // Own class/style writes must not generate another observer pass.
@@ -1171,6 +1214,7 @@
       markSemanticHeaderControls();
       stabilizeTopActionBar();
       makeTopLeftHeaderIconsBlack();
+      matchHeaderIconWeight();
       if (!hasUsableConversationHeaderBackground())
         restoreConversationHeaderBackground();
       syncAppearanceHeader();
