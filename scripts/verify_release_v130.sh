@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p dist
 file=dist/com.551uk.chatgptgecko_0.19.0-135_iphoneos-arm64.deb
-curl -fL --retry 3 https://github.com/551UK/ChatGPT-App-iOS16/releases/download/chatgpt-v135/com.551uk.chatgptgecko_0.19.0-135_iphoneos-arm64.deb -o "$file"
-echo "3ab80c1ed7dcdc4cd78a1dc3246085246ff1c77f4c88598a07cdaac9c64f1bbd  $file" | sha256sum -c -
+curl -fL --retry 3 https://github.com/551UK/ChatGPT-App-iOS16/releases/download/chatgpt/com.551uk.chatgptgecko_0.19.0-135_iphoneos-arm64.deb -o "$file"
+echo "37deb8a28edcc589ad134734788dd886ad86e513d13971c29f045cc5d1885d6c  $file" | sha256sum -c -
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 dpkg-deb -x "$file" "$work"
