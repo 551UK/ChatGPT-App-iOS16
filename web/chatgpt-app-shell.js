@@ -50,6 +50,9 @@
     "html[data-cg-ios16-preparing='1'] { visibility: hidden !important; }",
     ".cg-ios16-hide { display: none !important; }",
     ".cg-ios16-solid-topbar { background-color: transparent !important; background-image: linear-gradient(to bottom, var(--cg-ios16-topbar-bg, #fff) 0, var(--cg-ios16-topbar-bg, #fff) var(--cg-ios16-topbar-cutoff, 0px), transparent var(--cg-ios16-topbar-cutoff, 0px), transparent 100%) !important; opacity: 1 !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }",
+    // v1.33: ChatGPT's picture viewer draws its own buttons underneath the
+    // header. Clear only the painted strip while the viewer is open.
+    "html[data-cg-ios16-image-viewer='1'] body :is(header, [role='banner'], #page-header, .cg-ios16-solid-topbar) { --cg-ios16-topbar-bg: transparent !important; }",
     ".cg-ios16-topbar-control { transform: scale(1.30) !important; transform-origin: center center !important; }",
     // Independent Share-button sizing: the sidebar may temporarily hide or rearrange the underlying header.
     "html body .cg-ios16-share-control-stable { transform: scale(1.30) !important; transform-origin: center center !important; transition: none !important; animation: none !important; }",
@@ -184,6 +187,7 @@
   // position temporarily changes. Detached nodes clean themselves up.
   function keepHeaderShareEnlarged(allControls) {
     for (const element of allControls) {
+      if (viewerControls.has(element)) continue;
       if (element.classList.contains("cg-ios16-share-control-stable")) continue;
       if (element.closest(
         "#stage-popover-sidebar, #stage-slideover-sidebar, #sidebar-container, " +
@@ -220,6 +224,7 @@
     keepHeaderShareEnlarged(allControls);
 
     const visibleTopControls = allControls.filter((element) => {
+      if (viewerControls.has(element)) return false;
       if (element.closest(
         "#stage-popover-sidebar, #stage-slideover-sidebar, #sidebar-container, " +
         "#sidebar-header, aside, [role='dialog'], [aria-modal='true']"
@@ -809,6 +814,7 @@
       "nav[aria-label='Chat history'], aside, [role='dialog'], [aria-modal='true']";
     const controls = Array.from(document.querySelectorAll("button, [role='button'], a"));
     const isRealTopControl = element => {
+      if (viewerControls.has(element)) return false;
       if (element.closest(panelSelector)) return false;
       const r = element.getBoundingClientRect();
       return r.width >= 18 && r.height >= 18 && r.top >= -12 &&
@@ -1069,6 +1075,90 @@
     }
   }
 
+  // v1.33: detect picture-viewer controls sitting behind the header strip.
+  // ChatGPT's class names change often, so use structure and geometry only.
+  const VIEWER_ATTR = "data-cg-ios16-image-viewer";
+  const TURN_SELECTOR = "[data-message-author-role], [data-testid^='conversation-turn'], article";
+  const VIEWER_PANELS = "#browser-sidebar-popover, #stage-popover-sidebar, " +
+    "#sidebar-container, #sidebar-header, nav[aria-label='Chat history']";
+  let viewerControls = new Set();
+  let imageTapAt = -Infinity;
+  const viewerObserver = new MutationObserver(() => scheduleChromeRefresh());
+
+  function hasLargePicture(node) {
+    return Array.from(node.querySelectorAll("img, canvas, video")).some(media => {
+      const r = media.getBoundingClientRect();
+      return (r.width >= innerWidth * 0.5 || r.height >= innerHeight * 0.4) &&
+        r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+    });
+  }
+
+  function findViewerRoot(control, host) {
+    let fixed = null;
+    for (let node = control; node && node !== document.body &&
+         node !== document.documentElement; node = node.parentElement) {
+      // Never climb into a container holding the header or the chat itself.
+      if (node.contains(host) || node.matches(TURN_SELECTOR) ||
+          node.querySelector(TURN_SELECTOR)) break;
+      const r = node.getBoundingClientRect();
+      if (r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.6 &&
+          hasLargePicture(node)) return { root: node, sure: true };
+      if (!fixed && getComputedStyle(node).position === "fixed") fixed = node;
+    }
+    return fixed && { root: fixed, sure: false };
+  }
+
+  function updateImageViewerState() {
+    viewerObserver.disconnect();
+    const found = new Set();
+    let sureRoot = null, looseRoot = null;
+    const host = findLiveHeaderHost();
+    if (host) {
+      const stripBottom = host.getBoundingClientRect().bottom;
+      for (const control of document.querySelectorAll("button, a, [role='button']")) {
+        if (host.contains(control) ||
+            control.closest("#page-header, #conversation-header-actions, " + VIEWER_PANELS)) continue;
+        const r = control.getBoundingClientRect();
+        if (r.width < 18 || r.height < 18 || r.width > innerWidth * 0.6 ||
+            r.top < -12 || r.top + r.height / 2 > stripBottom ||
+            r.right <= 0 || r.left >= innerWidth) continue;
+        if (getComputedStyle(control).visibility === "hidden") continue;
+        const match = findViewerRoot(control, host);
+        if (!match) continue;
+        found.add(control);
+        if (match.sure) sureRoot = match.root; else looseRoot = match.root;
+      }
+    }
+    // A separate fixed toolbar counts only with 2+ buttons, so a toast's
+    // single close button cannot clear the strip.
+    const root = sureRoot || (found.size >= 2 ? looseRoot : null);
+    viewerControls = root ? found : new Set();
+    if (root) {
+      document.documentElement.setAttribute(VIEWER_ATTR, "1");
+      // Restore the strip as soon as the viewer is removed or hidden.
+      viewerObserver.observe(root, { attributes: true, attributeFilter: ["class", "style", "hidden"] });
+      if (root.parentElement) viewerObserver.observe(root.parentElement, { childList: true });
+    } else {
+      document.documentElement?.removeAttribute(VIEWER_ATTR);
+    }
+  }
+
+  // Opening a picture may change nothing the header observers watch.
+  document.addEventListener("click", event => {
+    const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+    if (!target) return;
+    if (viewerControls.size || target.closest("img") ||
+        (target.closest(TURN_SELECTOR) && target.closest("button, a, [role='button']"))) {
+      imageTapAt = Date.now();
+      recoverHeaderInkAfterTransition();
+    }
+  }, true);
+  // A slow picture can finish loading after the bounded retries end.
+  document.addEventListener("load", event => {
+    if (event.target?.tagName === "IMG" && Date.now() - imageTapAt < 30000)
+      scheduleChromeRefresh();
+  }, true);
+
   function refreshChrome() {
     if (document.hidden) return;
     // Own class/style writes must not generate another observer pass.
@@ -1076,6 +1166,7 @@
     headerParentObserver.disconnect();
     try {
       installStyle();
+      updateImageViewerState();
       dismissAppPromotion();
       markSemanticHeaderControls();
       stabilizeTopActionBar();
